@@ -1,1 +1,13 @@
-{}
+{
+  "normal_reposts": {
+    "at://did:plc:voorbeeld/app.bsky.feed.post/abc123": "2026-12-29T10:15:00+00:00"
+  },
+  "promo_random_used": {
+    "did:plc:voorbeeld": {
+      "at://did:plc:voorbeeld/app.bsky.feed.post/def456": "2026-12-29T10:15:00+00:00"
+    }
+  },
+  "likes": {
+    "at://did:plc:voorbeeld/app.bsky.feed.post/abc123": "2026-12-29T10:15:02+00:00"
+  }
+}
