@@ -1,3 +1,4 @@
+
 import os
 import json
 import time
@@ -7,12 +8,11 @@ from datetime import datetime, timezone, timedelta
 from atproto import Client, models
 
 # ============================================================
-# DMPHOTOS TOTAL REPOSTER
+# DMPHOTOS TOTAL REPOSTER - SINGLE RUN
 # ============================================================
 
 USERNAME = "dmphotos.bsky.social"
 PASSWORD = os.getenv("DMPHOTOS_PASSWORD")
-RUN_MODE = os.getenv("RUN_MODE", "RUN_1").upper()
 STATE_FILE = os.getenv("STATE_FILE", "dmphotos_state.json")
 
 MAX_ACTIONS = 100
@@ -26,8 +26,6 @@ PROMO_RANDOM_POOL = 25
 PROMO_RANDOM_REUSE_HOURS = 24
 
 OWN_REBOOST_COUNT = 3
-
-MAX_PAGES = 30
 SLEEP_SECONDS = 2
 
 REDFOX_FEED = (
@@ -55,11 +53,7 @@ HASHTAG_BLACKLIST_LIST = (
     "cxrt7ggxkamgzxa47cggtees/lists/3mkl4yhuimg2b"
 )
 
-HASHTAGS = [
-    "",
-    "",
-    "",
-]
+HASHTAGS = ["", "", ""]
 
 
 # ============================================================
@@ -73,7 +67,6 @@ def now_utc():
 def parse_dt(value):
     if not value:
         return None
-
     try:
         return datetime.fromisoformat(
             value.replace("Z", "+00:00")
@@ -123,13 +116,10 @@ def save_state(state):
 
 def get_attr(obj, path, default=None):
     cur = obj
-
     for name in path.split("."):
         if cur is None:
             return default
-
         cur = getattr(cur, name, None)
-
     return default if cur is None else cur
 
 
@@ -152,26 +142,20 @@ def embed_type(post):
         if embed is None:
             continue
 
-        blob = " ".join(
-            (
-                embed.__class__.__name__.lower(),
-                str(getattr(embed, "py_type", "") or "").lower(),
-                str(getattr(embed, "$type", "") or "").lower(),
-            )
-        )
+        blob = " ".join((
+            embed.__class__.__name__.lower(),
+            str(getattr(embed, "py_type", "") or "").lower(),
+            str(getattr(embed, "$type", "") or "").lower(),
+        ))
 
         if "record_with_media" in blob or "recordwithmedia" in blob:
             return "quote_media"
-
         if "images" in blob:
             return "images"
-
         if "video" in blob:
             return "video"
-
         if "external" in blob:
             return "external"
-
         if "record" in blob:
             return "quote"
 
@@ -188,7 +172,6 @@ def has_media(post):
 
 def is_repost_feed_item(item):
     reason = getattr(item, "reason", None)
-
     return (
         reason is not None
         and "repost" in reason.__class__.__name__.lower()
@@ -205,7 +188,6 @@ def suitable(post, allow_reply=False):
 
 def age_ok(post, hours):
     dt = post_datetime(post)
-
     return bool(
         dt and dt >= now_utc() - timedelta(hours=hours)
     )
@@ -216,10 +198,10 @@ def list_uri(url):
     owner = parts[-3]
     rkey = parts[-1]
 
-    if owner.startswith("did:"):
-        did = owner
-    else:
-        did = client.resolve_handle(owner).did
+    did = (
+        owner if owner.startswith("did:")
+        else client.resolve_handle(owner).did
+    )
 
     return f"at://{did}/app.bsky.graph.list/{rkey}"
 
@@ -229,16 +211,16 @@ def feed_uri(url):
     owner = parts[-3]
     rkey = parts[-1]
 
-    if owner.startswith("did:"):
-        did = owner
-    else:
-        did = client.resolve_handle(owner).did
+    did = (
+        owner if owner.startswith("did:")
+        else client.resolve_handle(owner).did
+    )
 
     return f"at://{did}/app.bsky.feed.generator/{rkey}"
 
 
 # ============================================================
-# LIST AND AUTHOR FEEDS
+# LISTS AND AUTHOR FEEDS
 # ============================================================
 
 def members_from_list(url, label="List"):
@@ -246,98 +228,50 @@ def members_from_list(url, label="List"):
     cursor = None
     uri = list_uri(url)
 
-    print(f"[{label}] list ophalen: {uri}")
+    print(f"[{label}] list ophalen")
 
     while True:
         try:
-            res = client.app.bsky.graph.get_list(
-                {
-                    "list": uri,
-                    "limit": 100,
-                    "cursor": cursor,
-                }
-            )
+            res = client.app.bsky.graph.get_list({
+                "list": uri,
+                "limit": 100,
+                "cursor": cursor,
+            })
 
-            out.extend(
-                [x.subject.did for x in res.items]
-            )
-
+            out.extend(x.subject.did for x in res.items)
             cursor = res.cursor
 
             if not cursor:
                 break
 
         except Exception as e:
-            print(f"LIST ERROR {url}: {e}")
+            print(f"LIST ERROR {label}: {e}")
             break
 
     out = list(dict.fromkeys(out))
-
-    print(f"[{label}] {len(out)} account(s) gevonden")
-
+    print(f"[{label}] {len(out)} accounts")
     return out
 
 
 def author_feed(actor, limit=100, label="AUTHOR"):
     try:
-        res = client.app.bsky.feed.get_author_feed(
-            {
-                "actor": actor,
-                "limit": min(100, limit),
-            }
-        )
+        res = client.app.bsky.feed.get_author_feed({
+            "actor": actor,
+            "limit": min(100, limit),
+        })
 
-        posts = []
+        posts = [
+            item.post
+            for item in res.feed
+            if not is_repost_feed_item(item)
+        ]
 
-        for item in res.feed:
-            if is_repost_feed_item(item):
-                continue
-
-            posts.append(item.post)
-
-        print(
-            f"[{label}] {actor}: "
-            f"{len(posts)} recente feed-item(s)"
-        )
-
+        print(f"[{label}] {actor}: {len(posts)} posts")
         return posts
 
     except Exception as e:
-        print(
-            f"AUTHOR ERROR {actor}: "
-            f"{type(e).__name__}: {e}"
-        )
-
+        print(f"AUTHOR ERROR {actor}: {e}")
         return []
-
-
-def diagnostic_rejections(posts, label, max_show=5):
-    counts = defaultdict(int)
-    examples = []
-
-    for p in posts:
-        kind = embed_type(p)
-
-        if not has_media(p):
-            reason = f"geen foto/video ({kind})"
-        elif is_quote(p):
-            reason = "quote"
-        elif is_reply(p):
-            reason = "reply"
-        else:
-            reason = "geschikt"
-
-        counts[reason] += 1
-
-        if reason != "geschikt" and len(examples) < max_show:
-            examples.append(
-                f"{getattr(p, 'uri', '?')} -> {reason}"
-            )
-
-    print(f"[{label}] filter: {dict(counts)}")
-
-    for example in examples:
-        print(f"[{label}] FILTER VOORBEELD: {example}")
 
 
 # ============================================================
@@ -352,11 +286,9 @@ def like_after_action(post, label):
 
     try:
         client.like(uri, post.cid)
-
         state["likes"][uri] = now_utc().isoformat()
-
         print(f"LIKE [{label}] {uri}")
-
+        save_state(state)
         time.sleep(0.5)
 
     except Exception as e:
@@ -364,47 +296,40 @@ def like_after_action(post, label):
 
         if "already" in msg or "duplicate" in msg:
             state["likes"][uri] = now_utc().isoformat()
+            save_state(state)
         else:
             print(f"LIKE ERROR [{label}] {uri}: {e}")
 
 
 # ============================================================
 # NORMAL REPOST
-# State is updated ONLY after successful repost.
+# Only successful reposts enter normal_reposts.
 # ============================================================
 
-def repost(post, label, force=False, do_like=True):
+def repost(post, label, do_like=True):
     global actions
 
     if actions >= MAX_ACTIONS:
         return False
 
     uri = post.uri
-    cid = post.cid
 
-    if not force and uri in state["normal_reposts"]:
+    if uri in state["normal_reposts"]:
         return False
 
     try:
-        client.repost(uri, cid)
-
+        client.repost(uri, post.cid)
         actions += 1
 
-        # Only save after confirmed successful API call.
-        if not force:
-            state["normal_reposts"][uri] = now_utc().isoformat()
+        state["normal_reposts"][uri] = now_utc().isoformat()
+        save_state(state)
 
         print(f"REPOST [{label}] {uri}")
 
-        # Persist immediately after successful repost.
-        save_state(state)
-
         if do_like:
             like_after_action(post, label)
-            save_state(state)
 
         time.sleep(SLEEP_SECONDS)
-
         return True
 
     except Exception as e:
@@ -416,19 +341,18 @@ def repost(post, label, force=False, do_like=True):
 # REBOOST
 # ============================================================
 
-def reboost(post, label, do_like=False):
+def reboost(post, label):
     global actions
 
     if actions >= MAX_ACTIONS:
         return False
 
     uri = post.uri
-    cid = post.cid
 
     try:
-        res = client.app.bsky.feed.get_posts(
-            {"uris": [uri]}
-        )
+        res = client.app.bsky.feed.get_posts({
+            "uris": [uri]
+        })
 
         if res.posts:
             viewer = res.posts[0].viewer
@@ -441,17 +365,11 @@ def reboost(post, label, do_like=False):
                 client.delete_repost(repost_uri)
                 time.sleep(SLEEP_SECONDS)
 
-        client.repost(uri, cid)
-
+        client.repost(uri, post.cid)
         actions += 1
 
         print(f"REBOOST [{label}] {uri}")
-
-        if do_like:
-            like_after_action(post, label)
-
         time.sleep(SLEEP_SECONDS)
-
         return True
 
     except Exception as e:
@@ -461,115 +379,59 @@ def reboost(post, label, do_like=False):
 
 # ============================================================
 # REDFOX
-# Collect all eligible candidates.
-# MAX_PER_USER is enforced later.
 # ============================================================
 
 def collect_redfox():
     candidates = []
 
-    print("[REDFOX] feed ophalen...")
+    print("[REDFOX] ophalen")
 
     try:
-        res = None
-
-        for attempt in range(1, 4):
-            try:
-                res = client.app.bsky.feed.get_feed(
-                    {
-                        "feed": feed_uri(REDFOX_FEED),
-                        "limit": 100,
-                    }
-                )
-                break
-
-            except Exception as e:
-                print(
-                    f"[REDFOX] poging {attempt}/3 mislukt: "
-                    f"{type(e).__name__}: {e}"
-                )
-
-                if attempt < 3:
-                    time.sleep(5)
-                else:
-                    raise
-
-        print(
-            f"[REDFOX] {len(res.feed)} feed item(s) opgehaald"
-        )
-
-        media_count = 0
-        recent_count = 0
+        res = client.app.bsky.feed.get_feed({
+            "feed": feed_uri(REDFOX_FEED),
+            "limit": 100,
+        })
 
         for item in res.feed:
             if is_repost_feed_item(item):
                 continue
 
-            p = item.post
+            post = item.post
 
-            if suitable(p):
-                media_count += 1
-
-                if age_ok(p, NORMAL_LOOKBACK_HOURS):
-                    recent_count += 1
-                    candidates.append((p, "RedFoxOfficial"))
-
-        print(
-            f"[REDFOX] geschikte media totaal={media_count}, "
-            f"binnen {NORMAL_LOOKBACK_HOURS}u={recent_count}, "
-            f"kandidaten={len(candidates)}"
-        )
+            if (
+                suitable(post)
+                and age_ok(post, NORMAL_LOOKBACK_HOURS)
+            ):
+                candidates.append((post, "RedFoxOfficial"))
 
     except Exception as e:
-        print(
-            f"FEED ERROR RedFoxOfficial: "
-            f"{type(e).__name__}: {e}"
-        )
+        print(f"REDFOX ERROR: {e}")
 
+    print(f"[REDFOX] kandidaten: {len(candidates)}")
     return candidates
 
 
 # ============================================================
 # REPOST ALWAYS
-# Collect all eligible candidates.
 # ============================================================
 
 def collect_repost_always():
     candidates = []
 
-    print("[REPOST ALWAYS] starten...")
+    print("[REPOST ALWAYS] starten")
 
     for actor in members_from_list(
         REPOST_ALWAYS_LIST,
         "REPOST ALWAYS",
     ):
-        actor_posts = author_feed(
-            actor,
-            100,
-            "REPOST ALWAYS",
-        )
-
-        diagnostic_rejections(
-            actor_posts,
-            f"REPOST ALWAYS {actor}",
-            2,
-        )
-
-        for p in actor_posts:
+        for post in author_feed(actor, 100, "REPOST ALWAYS"):
             if (
-                suitable(p)
-                and age_ok(
-                    p,
-                    REPOST_ALWAYS_LOOKBACK_HOURS,
-                )
+                suitable(post)
+                and age_ok(post, REPOST_ALWAYS_LOOKBACK_HOURS)
             ):
-                candidates.append((p, "Repost Always"))
+                candidates.append((post, "Repost Always"))
 
-    print(
-        f"[REPOST ALWAYS] "
-        f"repost kandidaten={len(candidates)}"
-    )
-
+    print(f"[REPOST ALWAYS] kandidaten: {len(candidates)}")
     return candidates
 
 
@@ -578,85 +440,53 @@ def collect_repost_always():
 # ============================================================
 
 def search_hashtag(tag, limit=100):
-    query = (
-        tag if tag.startswith("#")
-        else f"#{tag}"
-    )
+    query = tag if tag.startswith("#") else f"#{tag}"
 
     try:
-        res = client.app.bsky.feed.search_posts(
-            {
-                "q": query,
-                "limit": min(100, limit),
-                "sort": "latest",
-            }
-        )
-
+        res = client.app.bsky.feed.search_posts({
+            "q": query,
+            "limit": min(100, limit),
+            "sort": "latest",
+        })
         return list(res.posts)
 
     except Exception as e:
-        print(
-            f"HASHTAG SEARCH ERROR {query}: "
-            f"{type(e).__name__}: {e}"
-        )
-
+        print(f"HASHTAG ERROR {query}: {e}")
         return []
 
 
 def collect_hashtags():
-    active = [
-        x.strip()
-        for x in HASHTAGS
-        if x and x.strip()
-    ]
+    active = [x.strip() for x in HASHTAGS if x and x.strip()]
 
     if not active:
         print("[HASHTAGS] geen actieve hashtags")
         return []
 
-    print(
-        f"[HASHTAGS] actief: {', '.join(active)}"
-    )
-
-    blacklist = set(
-        members_from_list(
-            HASHTAG_BLACKLIST_LIST,
-            "HASHTAG BLACKLIST",
-        )
-    )
+    blacklist = set(members_from_list(
+        HASHTAG_BLACKLIST_LIST,
+        "HASHTAG BLACKLIST",
+    ))
 
     candidates = []
     seen = set()
 
     for tag in active:
-        posts = search_hashtag(tag, 100)
-
-        print(
-            f"[HASHTAG {tag}] "
-            f"{len(posts)} zoekresultaten opgehaald"
-        )
-
-        for p in posts:
-            if p.uri in seen:
+        for post in search_hashtag(tag, 100):
+            if post.uri in seen:
                 continue
 
-            seen.add(p.uri)
+            seen.add(post.uri)
 
-            if p.author.did in blacklist:
+            if post.author.did in blacklist:
                 continue
 
-            if not suitable(p):
-                continue
+            if (
+                suitable(post)
+                and age_ok(post, NORMAL_LOOKBACK_HOURS)
+            ):
+                candidates.append((post, f"Hashtag {tag}"))
 
-            if not age_ok(p, NORMAL_LOOKBACK_HOURS):
-                continue
-
-            candidates.append((p, f"Hashtag {tag}"))
-
-    print(
-        f"[HASHTAGS] totaal kandidaten={len(candidates)}"
-    )
-
+    print(f"[HASHTAGS] kandidaten: {len(candidates)}")
     return candidates
 
 
@@ -665,7 +495,7 @@ def collect_hashtags():
 # ============================================================
 
 def process_promo_last():
-    print("[PROMO LAST] starten...")
+    print("[PROMO LAST] starten")
 
     for actor in members_from_list(
         PROMO_LAST_LIST,
@@ -675,12 +505,7 @@ def process_promo_last():
             break
 
         eligible = [
-            p
-            for p in author_feed(
-                actor,
-                20,
-                "PROMO LAST",
-            )
+            p for p in author_feed(actor, 20, "PROMO LAST")
             if (
                 suitable(p)
                 and age_ok(p, PROMO_MAX_AGE_HOURS)
@@ -692,12 +517,7 @@ def process_promo_last():
                 eligible,
                 key=lambda p: post_datetime(p) or now_utc(),
             )
-
-            reboost(
-                chosen,
-                "Promo Last",
-                do_like=False,
-            )
+            reboost(chosen, "Promo Last")
 
 
 # ============================================================
@@ -705,7 +525,7 @@ def process_promo_last():
 # ============================================================
 
 def process_promo_random():
-    print("[PROMO RANDOM] starten...")
+    print("[PROMO RANDOM] starten")
 
     for actor in members_from_list(
         PROMO_RANDOM_LIST,
@@ -715,39 +535,23 @@ def process_promo_random():
             break
 
         eligible = [
-            p
-            for p in author_feed(
-                actor,
-                60,
-                "PROMO RANDOM",
-            )
+            p for p in author_feed(actor, 60, "PROMO RANDOM")
             if (
                 suitable(p)
                 and age_ok(p, PROMO_MAX_AGE_HOURS)
             )
         ][:PROMO_RANDOM_POOL]
 
-        print(
-            f"[PROMO RANDOM] {actor}: "
-            f"{len(eligible)} geschikte post(s) in pool"
-        )
-
         if not eligible:
             continue
 
-        used = state["promo_random_used"].setdefault(
-            actor,
-            {},
-        )
+        used = state["promo_random_used"].setdefault(actor, {})
 
         cutoff = now_utc() - timedelta(
             hours=PROMO_RANDOM_REUSE_HOURS
         )
 
-        fresh = [
-            p for p in eligible
-            if p.uri not in used
-        ]
+        fresh = [p for p in eligible if p.uri not in used]
 
         if fresh:
             chosen = random.choice(fresh)
@@ -760,20 +564,12 @@ def process_promo_random():
             ]
 
             if not reusable:
-                print(
-                    f"PROMO RANDOM SKIP {actor}: "
-                    f"geen post beschikbaar na "
-                    f"{PROMO_RANDOM_REUSE_HOURS}u-regel"
-                )
+                print(f"[PROMO RANDOM] geen post beschikbaar: {actor}")
                 continue
 
             chosen = random.choice(reusable)
 
-        if reboost(
-            chosen,
-            "Promo Random",
-            do_like=False,
-        ):
+        if reboost(chosen, "Promo Random"):
             used[chosen.uri] = now_utc().isoformat()
             save_state(state)
 
@@ -783,7 +579,7 @@ def process_promo_random():
 # ============================================================
 
 def process_own_posts():
-    print("[OWN POSTS] ophalen via eigen author feed...")
+    print("[OWN POSTS] ophalen")
 
     own_did = client.me.did
 
@@ -792,12 +588,8 @@ def process_own_posts():
             actor=own_did,
             limit=100,
         )
-
     except Exception as e:
-        print(
-            f"OWN POSTS ERROR: "
-            f"{type(e).__name__}: {e}"
-        )
+        print(f"OWN POSTS ERROR: {e}")
         return
 
     own_posts = []
@@ -812,10 +604,7 @@ def process_own_posts():
         if post.author.did != own_did:
             continue
 
-        if not isinstance(
-            record,
-            models.AppBskyFeedPost.Record,
-        ):
+        if not isinstance(record, models.AppBskyFeedPost.Record):
             continue
 
         if getattr(record, "reply", None) is not None:
@@ -823,22 +612,16 @@ def process_own_posts():
 
         embed = getattr(record, "embed", None)
 
-        if isinstance(
-            embed,
-            (
-                models.AppBskyEmbedRecord.Main,
-                models.AppBskyEmbedRecordWithMedia.Main,
-            ),
-        ):
+        if isinstance(embed, (
+            models.AppBskyEmbedRecord.Main,
+            models.AppBskyEmbedRecordWithMedia.Main,
+        )):
             continue
 
-        if not isinstance(
-            embed,
-            (
-                models.AppBskyEmbedImages.Main,
-                models.AppBskyEmbedVideo.Main,
-            ),
-        ):
+        if not isinstance(embed, (
+            models.AppBskyEmbedImages.Main,
+            models.AppBskyEmbedVideo.Main,
+        )):
             continue
 
         own_posts.append(post)
@@ -846,28 +629,15 @@ def process_own_posts():
         if len(own_posts) >= OWN_REBOOST_COUNT:
             break
 
-    print(
-        f"[OWN POSTS] {len(own_posts)} eigen "
-        f"originele mediapost(s) gevonden"
-    )
-
-    if not own_posts:
-        print("[OWN POSTS] geen eigen mediapost gevonden")
-        return
+    print(f"[OWN POSTS] gevonden: {len(own_posts)}")
 
     own_posts.reverse()
-
-    print("[OWN POSTS] reboost laatste 3 oud -> nieuw")
 
     for post in own_posts:
         if actions >= MAX_ACTIONS:
             break
 
-        reboost(
-            post,
-            "Own Posts",
-            do_like=False,
-        )
+        reboost(post, "Own Posts")
 
 
 # ============================================================
@@ -877,10 +647,6 @@ def process_own_posts():
 if not PASSWORD:
     raise SystemExit("DMPHOTOS_PASSWORD ontbreekt")
 
-if RUN_MODE not in {"RUN_1", "RUN_2"}:
-    raise SystemExit("RUN_MODE moet RUN_1 of RUN_2 zijn")
-
-
 client = Client()
 client.login(USERNAME, PASSWORD)
 
@@ -888,121 +654,65 @@ state = load_state()
 actions = 0
 
 print("=" * 60)
-print("DMPHOTOS TOTAL REPOSTER")
-print(f"MODE: {RUN_MODE}")
+print("DMPHOTOS TOTAL REPOSTER - SINGLE RUN")
 print(f"TIME: {now_utc().isoformat()}")
 print("=" * 60)
 
-
-# ------------------------------------------------------------
-# COLLECT NORMAL CANDIDATES
-# ------------------------------------------------------------
-
+# Collect normal candidates
 normal_candidates = []
-
 normal_candidates.extend(collect_redfox())
 normal_candidates.extend(collect_repost_always())
 normal_candidates.extend(collect_hashtags())
 
-
-# ------------------------------------------------------------
-# DEDUPLICATE
-# ------------------------------------------------------------
-
+# Deduplicate
 unique = {}
 
-for p, label in normal_candidates:
-    unique.setdefault(p.uri, (p, label))
+for post, label in normal_candidates:
+    unique.setdefault(post.uri, (post, label))
 
 ordered = sorted(
     unique.values(),
     key=lambda x: post_datetime(x[0]) or now_utc(),
 )
 
-print(
-    f"[NORMAL] unieke kandidaten verzameld: {len(ordered)}"
-)
+print(f"[NORMAL] unieke kandidaten: {len(ordered)}")
 
-
-# ------------------------------------------------------------
-# PROCESS NORMAL CANDIDATES
-#
-# Important:
-# - State is checked BEFORE per-user count.
-# - Only successful reposts count towards MAX_PER_USER.
-# - Already processed posts do not consume the limit.
-# ------------------------------------------------------------
-
+# Process normal reposts
 per_author = defaultdict(int)
 
 skipped_state = 0
 skipped_limit = 0
 successful = 0
 
-for p, label in ordered:
-
+for post, label in ordered:
     if actions >= MAX_ACTIONS:
         print("[NORMAL] MAX_ACTIONS bereikt")
         break
 
-    author = p.author.did
+    author = post.author.did
 
-    # Skip already successfully reposted posts.
-    # This happens BEFORE counting the author.
-    if p.uri in state["normal_reposts"]:
+    if post.uri in state["normal_reposts"]:
         skipped_state += 1
         continue
 
-    # Only successful reposts count towards this limit.
     if per_author[author] >= MAX_PER_USER:
         skipped_limit += 1
         continue
 
-    if repost(
-        p,
-        label,
-        do_like=True,
-    ):
+    if repost(post, label, do_like=True):
         per_author[author] += 1
         successful += 1
 
-print(
-    f"[NORMAL] succesvolle reposts={successful}"
-)
+print(f"[NORMAL] succesvol: {successful}")
+print(f"[NORMAL] state skips: {skipped_state}")
+print(f"[NORMAL] auteur limiet skips: {skipped_limit}")
 
-print(
-    f"[NORMAL] overgeslagen wegens state={skipped_state}"
-)
+# Both promo systems every run
+process_promo_random()
+process_promo_last()
 
-print(
-    f"[NORMAL] overgeslagen wegens MAX_PER_USER={skipped_limit}"
-)
-
-print(
-    f"[NORMAL] auteurs verwerkt={len(per_author)}"
-)
-
-
-# ------------------------------------------------------------
-# RUN-SPECIFIC PROMO
-# ------------------------------------------------------------
-
-if RUN_MODE == "RUN_1":
-    process_promo_random()
-else:
-    process_promo_last()
-
-
-# ------------------------------------------------------------
-# OWN POSTS
-# ------------------------------------------------------------
-
+# Own posts last
 process_own_posts()
-
-
-# ------------------------------------------------------------
-# SAVE STATE
-# ------------------------------------------------------------
 
 save_state(state)
 
