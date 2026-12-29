@@ -1,4 +1,3 @@
-
 import os
 import json
 import time
@@ -9,40 +8,12 @@ from atproto import Client, models
 
 # ============================================================
 # DMPHOTOS TOTAL REPOSTER
-# Account: dmphotos.bsky.social
-#
-# RUN_1:
-#   RedFox + Repost Always + Hashtags
-#   + Promo Random + Own
-#
-# RUN_2:
-#   RedFox + Repost Always + Hashtags
-#   + Promo Last + Own
-#
-# Likes:
-#   ONLY after a successful NORMAL new repost.
-#   Never unlike.
-#   Promo boosters and Own Posts are not liked.
-#
-# Own Posts:
-#   Always reboost newest 3 original media posts.
-#   Oldest first.
-#
-# Repost Always:
-#   Normal repost only.
-#   No automatic periodic reboost.
-#
-# Triggered externally via cron-job.org.
 # ============================================================
 
 USERNAME = "dmphotos.bsky.social"
 PASSWORD = os.getenv("DMPHOTOS_PASSWORD")
 RUN_MODE = os.getenv("RUN_MODE", "RUN_1").upper()
 STATE_FILE = os.getenv("STATE_FILE", "dmphotos_state.json")
-
-# ------------------------------------------------------------
-# SETTINGS
-# ------------------------------------------------------------
 
 MAX_ACTIONS = 100
 MAX_PER_USER = 5
@@ -58,10 +29,6 @@ OWN_REBOOST_COUNT = 3
 
 MAX_PAGES = 30
 SLEEP_SECONDS = 2
-
-# ------------------------------------------------------------
-# FEEDS AND LISTS
-# ------------------------------------------------------------
 
 REDFOX_FEED = (
     "https://bsky.app/profile/did:plc:"
@@ -88,8 +55,6 @@ HASHTAG_BLACKLIST_LIST = (
     "cxrt7ggxkamgzxa47cggtees/lists/3mkl4yhuimg2b"
 )
 
-# Empty slots are disabled.
-# Add hashtags later if required.
 HASHTAGS = [
     "",
     "",
@@ -128,17 +93,23 @@ def load_state():
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
 
+        if not isinstance(data, dict):
+            data = {}
+
         for key, value in default.items():
-            data.setdefault(key, value)
+            if not isinstance(data.get(key), dict):
+                data[key] = value
 
         return data
 
-    except Exception:
+    except (FileNotFoundError, json.JSONDecodeError):
         return default
 
 
 def save_state(state):
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
+    temp_file = STATE_FILE + ".tmp"
+
+    with open(temp_file, "w", encoding="utf-8") as f:
         json.dump(
             state,
             f,
@@ -146,6 +117,8 @@ def save_state(state):
             ensure_ascii=False,
             sort_keys=True,
         )
+
+    os.replace(temp_file, STATE_FILE)
 
 
 def get_attr(obj, path, default=None):
@@ -271,7 +244,6 @@ def feed_uri(url):
 def members_from_list(url, label="List"):
     out = []
     cursor = None
-
     uri = list_uri(url)
 
     print(f"[{label}] list ophalen: {uri}")
@@ -306,9 +278,7 @@ def members_from_list(url, label="List"):
     return out
 
 
-def author_feed(actor, limit=50, label="AUTHOR"):
-    """Fetch recent original posts from an author's feed."""
-
+def author_feed(actor, limit=100, label="AUTHOR"):
     try:
         res = client.app.bsky.feed.get_author_feed(
             {
@@ -375,8 +345,6 @@ def diagnostic_rejections(posts, label, max_show=5):
 # ============================================================
 
 def like_after_action(post, label):
-    """Like only after a successful normal repost."""
-
     uri = post.uri
 
     if uri in state["likes"]:
@@ -402,6 +370,7 @@ def like_after_action(post, label):
 
 # ============================================================
 # NORMAL REPOST
+# State is updated ONLY after successful repost.
 # ============================================================
 
 def repost(post, label, force=False, do_like=True):
@@ -421,35 +390,30 @@ def repost(post, label, force=False, do_like=True):
 
         actions += 1
 
+        # Only save after confirmed successful API call.
         if not force:
             state["normal_reposts"][uri] = now_utc().isoformat()
 
         print(f"REPOST [{label}] {uri}")
 
+        # Persist immediately after successful repost.
+        save_state(state)
+
         if do_like:
             like_after_action(post, label)
+            save_state(state)
 
         time.sleep(SLEEP_SECONDS)
 
         return True
 
     except Exception as e:
-        msg = str(e).lower()
-
-        if not force and (
-            "already" in msg or "duplicate" in msg
-        ):
-            state["normal_reposts"][uri] = now_utc().isoformat()
-
         print(f"REPOST ERROR [{label}] {uri}: {e}")
-
         return False
 
 
 # ============================================================
 # REBOOST
-# Used only for Promo Last, Promo Random and Own Posts.
-# No automatic Repost Always reboost.
 # ============================================================
 
 def reboost(post, label, do_like=False):
@@ -474,7 +438,6 @@ def reboost(post, label, do_like=False):
             )
 
             if repost_uri:
-                # Delete the repost record, not the original post URI.
                 client.delete_repost(repost_uri)
                 time.sleep(SLEEP_SECONDS)
 
@@ -492,16 +455,14 @@ def reboost(post, label, do_like=False):
         return True
 
     except Exception as e:
-        print(
-            f"REBOOST ERROR [{label}] {uri}: {e}"
-        )
-
+        print(f"REBOOST ERROR [{label}] {uri}: {e}")
         return False
 
 
 # ============================================================
 # REDFOX
-# Original media only. Replies excluded.
+# Collect all eligible candidates.
+# MAX_PER_USER is enforced later.
 # ============================================================
 
 def collect_redfox():
@@ -520,7 +481,6 @@ def collect_redfox():
                         "limit": 100,
                     }
                 )
-
                 break
 
             except Exception as e:
@@ -538,7 +498,6 @@ def collect_redfox():
             f"[REDFOX] {len(res.feed)} feed item(s) opgehaald"
         )
 
-        per_author = defaultdict(int)
         media_count = 0
         recent_count = 0
 
@@ -553,22 +512,12 @@ def collect_redfox():
 
                 if age_ok(p, NORMAL_LOOKBACK_HOURS):
                     recent_count += 1
-
-            if (
-                suitable(p)
-                and age_ok(p, NORMAL_LOOKBACK_HOURS)
-                and per_author[p.author.did] < MAX_PER_USER
-            ):
-                candidates.append(
-                    (p, "RedFoxOfficial")
-                )
-
-                per_author[p.author.did] += 1
+                    candidates.append((p, "RedFoxOfficial"))
 
         print(
             f"[REDFOX] geschikte media totaal={media_count}, "
             f"binnen {NORMAL_LOOKBACK_HOURS}u={recent_count}, "
-            f"repost kandidaten={len(candidates)}"
+            f"kandidaten={len(candidates)}"
         )
 
     except Exception as e:
@@ -582,7 +531,7 @@ def collect_redfox():
 
 # ============================================================
 # REPOST ALWAYS
-# Normal repost only. No periodic reboost.
+# Collect all eligible candidates.
 # ============================================================
 
 def collect_repost_always():
@@ -594,11 +543,9 @@ def collect_repost_always():
         REPOST_ALWAYS_LIST,
         "REPOST ALWAYS",
     ):
-        count = 0
-
         actor_posts = author_feed(
             actor,
-            MAX_PAGES * 10,
+            100,
             "REPOST ALWAYS",
         )
 
@@ -616,12 +563,7 @@ def collect_repost_always():
                     REPOST_ALWAYS_LOOKBACK_HOURS,
                 )
             ):
-                if count < MAX_PER_USER:
-                    candidates.append(
-                        (p, "Repost Always")
-                    )
-
-                    count += 1
+                candidates.append((p, "Repost Always"))
 
     print(
         f"[REPOST ALWAYS] "
@@ -685,7 +627,6 @@ def collect_hashtags():
 
     candidates = []
     seen = set()
-    per_author = defaultdict(int)
 
     for tag in active:
         posts = search_hashtag(tag, 100)
@@ -695,11 +636,6 @@ def collect_hashtags():
             f"{len(posts)} zoekresultaten opgehaald"
         )
 
-        accepted = 0
-        rejected_blacklist = 0
-        rejected_filter = 0
-        rejected_age = 0
-
         for p in posts:
             if p.uri in seen:
                 continue
@@ -707,32 +643,15 @@ def collect_hashtags():
             seen.add(p.uri)
 
             if p.author.did in blacklist:
-                rejected_blacklist += 1
                 continue
 
             if not suitable(p):
-                rejected_filter += 1
                 continue
 
             if not age_ok(p, NORMAL_LOOKBACK_HOURS):
-                rejected_age += 1
                 continue
 
-            if per_author[p.author.did] >= MAX_PER_USER:
-                continue
-
-            candidates.append(
-                (p, f"Hashtag {tag}")
-            )
-
-            per_author[p.author.did] += 1
-            accepted += 1
-
-        print(
-            f"[HASHTAG {tag}] kandidaten={accepted}, "
-            f"blacklist={rejected_blacklist}, "
-            f"filter={rejected_filter}, oud={rejected_age}"
-        )
+            candidates.append((p, f"Hashtag {tag}"))
 
     print(
         f"[HASHTAGS] totaal kandidaten={len(candidates)}"
@@ -769,7 +688,6 @@ def process_promo_last():
         ]
 
         if eligible:
-            # Latest eligible original media post.
             chosen = max(
                 eligible,
                 key=lambda p: post_datetime(p) or now_utc(),
@@ -827,18 +745,15 @@ def process_promo_random():
         )
 
         fresh = [
-            p
-            for p in eligible
+            p for p in eligible
             if p.uri not in used
         ]
 
         if fresh:
             chosen = random.choice(fresh)
-
         else:
             reusable = [
-                p
-                for p in eligible
+                p for p in eligible
                 if (
                     parse_dt(used.get(p.uri)) or now_utc()
                 ) <= cutoff
@@ -850,7 +765,6 @@ def process_promo_random():
                     f"geen post beschikbaar na "
                     f"{PROMO_RANDOM_REUSE_HOURS}u-regel"
                 )
-
                 continue
 
             chosen = random.choice(reusable)
@@ -861,12 +775,11 @@ def process_promo_random():
             do_like=False,
         ):
             used[chosen.uri] = now_utc().isoformat()
+            save_state(state)
 
 
 # ============================================================
 # OWN POSTS
-# Always reboost newest 3 own original media posts.
-# Oldest first. Never like.
 # ============================================================
 
 def process_own_posts():
@@ -885,7 +798,6 @@ def process_own_posts():
             f"OWN POSTS ERROR: "
             f"{type(e).__name__}: {e}"
         )
-
         return
 
     own_posts = []
@@ -940,18 +852,12 @@ def process_own_posts():
     )
 
     if not own_posts:
-        print(
-            "OWN POSTS SKIP: "
-            "geen eigen originele mediapost gevonden"
-        )
-
+        print("[OWN POSTS] geen eigen mediapost gevonden")
         return
 
     own_posts.reverse()
 
-    print(
-        "[OWN POSTS] reboost laatste 3 oud -> nieuw"
-    )
+    print("[OWN POSTS] reboost laatste 3 oud -> nieuw")
 
     for post in own_posts:
         if actions >= MAX_ACTIONS:
@@ -969,14 +875,10 @@ def process_own_posts():
 # ============================================================
 
 if not PASSWORD:
-    raise SystemExit(
-        "DMPHOTOS_PASSWORD ontbreekt"
-    )
+    raise SystemExit("DMPHOTOS_PASSWORD ontbreekt")
 
 if RUN_MODE not in {"RUN_1", "RUN_2"}:
-    raise SystemExit(
-        "RUN_MODE moet RUN_1 of RUN_2 zijn"
-    )
+    raise SystemExit("RUN_MODE moet RUN_1 of RUN_2 zijn")
 
 
 client = Client()
@@ -984,7 +886,6 @@ client.login(USERNAME, PASSWORD)
 
 state = load_state()
 actions = 0
-normal_candidates = []
 
 print("=" * 60)
 print("DMPHOTOS TOTAL REPOSTER")
@@ -994,44 +895,67 @@ print("=" * 60)
 
 
 # ------------------------------------------------------------
-# NORMAL SOURCES
+# COLLECT NORMAL CANDIDATES
 # ------------------------------------------------------------
 
-redfox = collect_redfox()
-normal_candidates.extend(redfox)
+normal_candidates = []
 
-ra = collect_repost_always()
-normal_candidates.extend(ra)
-
-hashtags = collect_hashtags()
-normal_candidates.extend(hashtags)
+normal_candidates.extend(collect_redfox())
+normal_candidates.extend(collect_repost_always())
+normal_candidates.extend(collect_hashtags())
 
 
 # ------------------------------------------------------------
-# DEDUPLICATE AND ENFORCE MAX PER USER
-# Across all normal sources combined.
+# DEDUPLICATE
 # ------------------------------------------------------------
 
 unique = {}
 
 for p, label in normal_candidates:
-    unique.setdefault(
-        p.uri,
-        (p, label),
-    )
+    unique.setdefault(p.uri, (p, label))
 
 ordered = sorted(
     unique.values(),
     key=lambda x: post_datetime(x[0]) or now_utc(),
 )
 
+print(
+    f"[NORMAL] unieke kandidaten verzameld: {len(ordered)}"
+)
+
+
+# ------------------------------------------------------------
+# PROCESS NORMAL CANDIDATES
+#
+# Important:
+# - State is checked BEFORE per-user count.
+# - Only successful reposts count towards MAX_PER_USER.
+# - Already processed posts do not consume the limit.
+# ------------------------------------------------------------
+
 per_author = defaultdict(int)
 
+skipped_state = 0
+skipped_limit = 0
+successful = 0
+
 for p, label in ordered:
+
     if actions >= MAX_ACTIONS:
+        print("[NORMAL] MAX_ACTIONS bereikt")
         break
 
-    if per_author[p.author.did] >= MAX_PER_USER:
+    author = p.author.did
+
+    # Skip already successfully reposted posts.
+    # This happens BEFORE counting the author.
+    if p.uri in state["normal_reposts"]:
+        skipped_state += 1
+        continue
+
+    # Only successful reposts count towards this limit.
+    if per_author[author] >= MAX_PER_USER:
+        skipped_limit += 1
         continue
 
     if repost(
@@ -1039,7 +963,24 @@ for p, label in ordered:
         label,
         do_like=True,
     ):
-        per_author[p.author.did] += 1
+        per_author[author] += 1
+        successful += 1
+
+print(
+    f"[NORMAL] succesvolle reposts={successful}"
+)
+
+print(
+    f"[NORMAL] overgeslagen wegens state={skipped_state}"
+)
+
+print(
+    f"[NORMAL] overgeslagen wegens MAX_PER_USER={skipped_limit}"
+)
+
+print(
+    f"[NORMAL] auteurs verwerkt={len(per_author)}"
+)
 
 
 # ------------------------------------------------------------
@@ -1053,7 +994,7 @@ else:
 
 
 # ------------------------------------------------------------
-# OWN POSTS ALWAYS LAST
+# OWN POSTS
 # ------------------------------------------------------------
 
 process_own_posts()
@@ -1066,7 +1007,5 @@ process_own_posts()
 save_state(state)
 
 print("=" * 60)
-print(
-    f"DONE: {actions} repost/reboost actions"
-)
+print(f"DONE: {actions} repost/reboost actions")
 print("=" * 60)
